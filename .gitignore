@@ -2,3 +2,17 @@
 .venv/
 __pycache__/
 *.pyc
+
+# Voice-to-Text Agent protection
+**/.env
+**/.venv/
+**/.venv312/
+**/__pycache__/
+**/*.pyc
+**/data/*.db
+**/data/*.sqlite
+**/data/*.sqlite3
+**/uploads/
+.streamlit/secrets.toml
+
+**/data/
