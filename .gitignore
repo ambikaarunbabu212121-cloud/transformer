@@ -1,18 +1,21 @@
+# Secrets and local configuration
 .env
-.venv/
-__pycache__/
-*.pyc
-
-# Voice-to-Text Agent protection
 **/.env
-**/.venv/
-**/.venv312/
-**/__pycache__/
-**/*.pyc
-**/data/*.db
-**/data/*.sqlite
-**/data/*.sqlite3
-**/uploads/
 .streamlit/secrets.toml
 
+# Environments and Python cache
+.venv/
+.venv312/
+**/.venv/
+**/.venv312/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# Private user data, recordings, reports, databases and model cache
+data/
 **/data/
+*.db
+*.sqlite
+*.sqlite3
+uploads/

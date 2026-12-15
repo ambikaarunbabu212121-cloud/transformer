@@ -1,480 +1,264 @@
+import json
 import os
-import time
+import re
+import zipfile
 from datetime import datetime
 from io import BytesIO
+from pathlib import Path
+
 import streamlit as st
-from pydub import AudioSegment
+from dotenv import load_dotenv
 
 from utils import (
-    init_storage, register_user, authenticate_user, logout_user,
-    save_upload, save_history, get_history, add_vocabulary,
-    get_vocabulary, search_history, user_folder, get_user_stats
+    init_storage, register_user, authenticate_user, logout_user, save_upload,
+    save_history, get_history, search_history, get_vocabulary, add_vocabulary,
+    get_user_stats, delete_history_item, user_folder
 )
 from transcription import transcribe_audio
 from tanglish_converter import convert_to_tanglish
-from embeddings import add_vocabulary_to_index, search_vocabulary
-from document_generator import create_docx
+from document_generator import create_report_pdf, create_report_txt, create_docx
 
-st.set_page_config(
-    page_title="Voice-to-Text Agent | Smart Audio Transcriber",
-    page_icon="🎙️",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
-
+load_dotenv()
+st.set_page_config(page_title="Voice-to-Text Agent", page_icon="🎙️", layout="wide")
 init_storage()
 
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
-
-:root {
-    --bg: #070D16;
-    --side: #0B1422;
-    --card: #111F31;
-    --card-soft: #14263B;
-    --blue: #08B9F2;
-    --blue-bright: #27D4FF;
-    --blue-deep: #087FC5;
-    --text: #F4F8FC;
-    --muted: #A9BED1;
-    --border: #17496B;
-}
-
-.stApp {
-    background:
-        radial-gradient(circle at 78% 8%, rgba(0, 153, 255, .10), transparent 28%),
-        linear-gradient(145deg, #070D16 0%, #091321 55%, #050A11 100%);
-    color: var(--text);
-    font-family: 'DM Sans', sans-serif;
-}
-
-[data-testid="stHeader"] {
-    background: rgba(7, 13, 22, .88);
-}
-
-[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #0D1A2A 0%, #08111D 100%);
-    border-right: 1px solid #153B58;
-}
-
-[data-testid="stSidebar"] > div:first-child {
-    background: transparent;
-}
-
-h1, h2, h3, h4 {
-    font-family: 'Space Grotesk', sans-serif !important;
-    color: var(--text) !important;
-    letter-spacing: -.02em;
-}
-
-h1 {
-    text-shadow: 0 0 22px rgba(8, 185, 242, .12);
-}
-
-p, label, .stMarkdown, [data-testid="stCaptionContainer"] {
-    color: #D5E3EF;
-}
-
-[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2 {
-    color: var(--blue-bright) !important;
-}
-
-[data-testid="stSidebar"] [data-testid="stRadio"] label {
-    color: #DCEAF5 !important;
-}
-
-[data-testid="stSidebar"] [data-testid="stRadio"] div[role="radiogroup"] label {
-    border-radius: 10px;
-    padding: 7px 10px;
-    margin: 2px 0;
-    transition: background .2s ease;
-}
-
-[data-testid="stSidebar"] [data-testid="stRadio"] div[role="radiogroup"] label:hover {
-    background: rgba(8, 185, 242, .12);
-}
-
-div.stButton > button,
-div.stDownloadButton > button,
-[data-testid="stFormSubmitButton"] button {
-    background: linear-gradient(135deg, #08B9F2 0%, #087FC5 100%);
-    color: #04111D !important;
-    border: 1px solid #27D4FF;
-    border-radius: 12px;
-    padding: .68rem 1rem;
-    font-weight: 700;
-    min-height: 42px;
-    box-shadow: 0 5px 18px rgba(0, 174, 239, .16);
-    transition: all .2s ease;
-}
-
-div.stButton > button:hover,
-div.stDownloadButton > button:hover,
-[data-testid="stFormSubmitButton"] button:hover {
-    color: #FFFFFF !important;
-    border: 1px solid #70E4FF;
-    background: linear-gradient(135deg, #079BD5 0%, #075FA5 100%);
-    box-shadow: 0 7px 24px rgba(0, 174, 239, .28);
-}
-
-[data-testid="stMetric"] {
-    background: linear-gradient(145deg, #14263B, #0E1B2B);
-    padding: 17px;
-    border: 1px solid #1C5275;
-    border-radius: 16px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, .16);
-}
-
-[data-testid="stMetricLabel"] {
-    color: #AFC5D8 !important;
-}
-
-[data-testid="stMetricValue"] {
-    color: var(--blue-bright) !important;
-}
-
-[data-testid="stFileUploader"] {
-    background: rgba(17, 31, 49, .88);
-    border: 1px dashed #159DD0;
-    border-radius: 16px;
-    padding: 13px;
-}
-
-[data-testid="stFileUploader"] section {
-    background: transparent;
-}
-
-div[data-baseweb="input"] input,
-div[data-baseweb="textarea"] textarea,
-div[data-baseweb="select"] > div {
-    background: #0D1A2A !important;
-    color: #F4F8FC !important;
-    border-color: #24516F !important;
-    border-radius: 10px !important;
-}
-
-div[data-baseweb="input"] input:focus,
-div[data-baseweb="textarea"] textarea:focus {
-    border-color: var(--blue) !important;
-    box-shadow: 0 0 0 1px var(--blue) !important;
-}
-
-[data-testid="stTabs"] button[role="tab"] {
-    color: #B8CBDC;
-}
-
-[data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
-    color: var(--blue-bright);
-    border-bottom-color: var(--blue-bright);
-}
-
-[data-testid="stExpander"] {
-    background: rgba(17, 31, 49, .72);
-    border: 1px solid #1B4B6C;
-    border-radius: 12px;
-}
-
-[data-testid="stAlert"] {
-    border-radius: 12px;
-}
-
-hr {
-    border-color: #1B3D58;
-}
-
-.hero {
-    padding: 28px;
-    border-radius: 22px;
-    background:
-        radial-gradient(circle at 85% 20%, rgba(0, 183, 255, .19), transparent 32%),
-        linear-gradient(120deg, #10243A 0%, #0B1726 62%, #0B2035 100%);
-    border: 1px solid #087FB5;
-    box-shadow: 0 12px 34px rgba(0, 0, 0, .20), inset 0 0 28px rgba(0, 153, 255, .04);
-    margin-bottom: 20px;
-}
-
-.hero h1, .hero h2 {
-    color: #F5FAFF !important;
-}
-
-.hero h1 span, .hero h2 span {
-    color: var(--blue-bright);
-}
-
-.hero p {
-    color: #C2D8E9;
-    margin-bottom: 0;
-}
-
-.small-muted {
-    color: #91AFC5;
-    font-size: 13px;
-}
-
-[data-testid="stDataFrame"] {
-    border: 1px solid #1B4B6C;
-    border-radius: 12px;
-    overflow: hidden;
-}
-
-::selection {
-    background: #087FC5;
-    color: white;
-}
+:root{--bg:#070D16;--side:#0B1422;--card:#111F31;--blue:#08B9F2;--bright:#27D4FF;--text:#F4F8FC}
+.stApp{background:radial-gradient(circle at 78% 8%,rgba(0,153,255,.10),transparent 28%),linear-gradient(145deg,#070D16,#091321 55%,#050A11);color:var(--text)}
+[data-testid="stHeader"]{background:rgba(7,13,22,.88)}
+[data-testid="stSidebar"]{background:linear-gradient(180deg,#0D1A2A,#08111D);border-right:1px solid #153B58}
+h1,h2,h3{color:var(--text)!important}
+p,label,.stMarkdown{color:#D5E3EF}
+div.stButton>button,div.stDownloadButton>button,[data-testid="stFormSubmitButton"] button{background:linear-gradient(135deg,#08B9F2,#087FC5);color:#04111D!important;border:1px solid #27D4FF;border-radius:11px;font-weight:700;min-height:40px}
+[data-testid="stMetric"]{background:#111F31;padding:14px;border:1px solid #1C5275;border-radius:14px}
+[data-testid="stMetricValue"]{color:#27D4FF}
+[data-testid="stFileUploader"]{background:#111F31;border:1px dashed #159DD0;border-radius:14px}
+div[data-baseweb="input"] input,div[data-baseweb="textarea"] textarea,div[data-baseweb="select"]>div{background:#0D1A2A!important;color:#F4F8FC!important;border-color:#24516F!important}
+.hero{padding:24px;border-radius:20px;background:linear-gradient(120deg,#10243A,#0B1726 62%,#0B2035);border:1px solid #087FB5;margin-bottom:18px}
+.hero p{color:#C2D8E9}
 </style>
 """, unsafe_allow_html=True)
 
-def show_auth():
-    st.markdown('<div class="hero"><h1>🎙️ Voice-to-Text Agent</h1><p>Your personal Tamil, English and code-mixed audio transcription workspace.</p></div>', unsafe_allow_html=True)
-    login_tab, signup_tab = st.tabs(["Sign in", "Create account"])
-    with login_tab:
-        with st.form("login_form"):
-            username = st.text_input("Username")
-            password = st.text_input("Password", type="password")
-            submitted = st.form_submit_button("Sign in", use_container_width=True)
-        if submitted:
-            user = authenticate_user(username, password)
-            if user:
-                st.session_state.user = user
-                st.rerun()
+def auth_screen():
+    st.markdown('<div class="hero"><h1>🎙️ Voice-to-Text Agent</h1><p>Multilingual transcription with private local processing and optional cloud fallback.</p></div>', unsafe_allow_html=True)
+    a,b=st.tabs(["Sign in","Create account"])
+    with a:
+        with st.form("login"):
+            u=st.text_input("Username"); p=st.text_input("Password",type="password")
+            ok=st.form_submit_button("Sign in",use_container_width=True)
+        if ok:
+            user=authenticate_user(u,p)
+            if user: st.session_state.user=user; st.rerun()
+            else: st.error("Incorrect username or password.")
+    with b:
+        with st.form("register"):
+            u=st.text_input("Choose username"); p=st.text_input("Create password",type="password"); c=st.text_input("Confirm password",type="password")
+            ok=st.form_submit_button("Create account",use_container_width=True)
+        if ok:
+            if p!=c: st.error("Passwords do not match.")
             else:
-                st.error("The username or password is incorrect.")
-    with signup_tab:
-        with st.form("signup_form"):
-            new_username = st.text_input("Choose a username")
-            new_password = st.text_input("Create password", type="password")
-            confirm = st.text_input("Confirm password", type="password")
-            create = st.form_submit_button("Create account", use_container_width=True)
-        if create:
-            if new_password != confirm:
-                st.error("The passwords do not match.")
-            elif len(new_password) < 10:
-                st.error("Use at least 10 characters for your password.")
-            else:
-                ok, message = register_user(new_username, new_password)
-                if ok:
-                    st.success(message + " You can now sign in.")
-                else:
-                    st.error(message)
+                success,msg=register_user(u,p)
+                (st.success if success else st.error)(msg)
 
 if "user" not in st.session_state:
-    show_auth()
-    st.stop()
-
-user = st.session_state.user
-username = user["username"]
+    auth_screen(); st.stop()
+user=st.session_state.user
+username=user["username"]
 
 with st.sidebar:
     st.markdown("## 🎙️ Voice-to-Text Agent")
     st.caption(f"Signed in as **{username}**")
-    page = st.radio(
-        "Workspace",
-        ["Home Dashboard", "Upload Audio", "Audio Transcription",
-         "Tanglish Conversion", "Custom Vocabulary", "Transcription History",
-         "Download Documents", "Settings"],
-        label_visibility="collapsed",
-    )
+    engine_label=st.selectbox("Transcription engine",["Local (private)","Groq (cloud fallback)"],help="Local processing keeps audio on this computer. Groq sends audio to the cloud provider.")
+    engine="local" if engine_label.startswith("Local") else "groq"
+    st.caption("Local model: " + os.getenv("FASTER_WHISPER_MODEL","small"))
+    page=st.radio("Workspace",["Dashboard","Transcribe recordings","History & reports","Tanglish conversion","Custom vocabulary","Settings & privacy"])
     st.divider()
-    if st.button("Sign out", use_container_width=True):
-        logout_user()
-        st.rerun()
-    st.markdown('<p class="small-muted">Your recordings and transcripts are stored in your own account folder.</p>', unsafe_allow_html=True)
+    if st.button("Sign out",use_container_width=True):
+        logout_user(); st.rerun()
 
-if "current_transcript" not in st.session_state:
-    st.session_state.current_transcript = ""
-if "current_tanglish" not in st.session_state:
-    st.session_state.current_tanglish = ""
-if "current_filename" not in st.session_state:
-    st.session_state.current_filename = ""
-if "current_history_id" not in st.session_state:
-    st.session_state.current_history_id = None
+def fmt_duration(seconds):
+    seconds=int(seconds or 0); return f"{seconds//3600:02d}:{(seconds%3600)//60:02d}:{seconds%60:02d}"
 
-def page_header(title, subtitle):
-    st.title(title)
-    st.caption(subtitle)
+def safe_stem(filename):
+    return re.sub(r"[^A-Za-z0-9_.-]+","_",Path(filename).stem)[:90] or "recording"
 
-if page == "Home Dashboard":
-    page_header("Welcome to Voice-to-Text Agent", "Your private workspace for converting speech into readable Tanglish.")
-    st.markdown('<div class="hero"><h2>Speak naturally. Get clear Tanglish.</h2><p>Upload Tamil, English or mixed-language recordings, review the transcript, convert it and export a Word or text document.</p></div>', unsafe_allow_html=True)
-    stats = get_user_stats(username)
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Saved transcriptions", stats["transcriptions"])
-    c2.metric("Custom vocabulary", stats["vocabulary"])
-    c3.metric("Audio files", stats["audio"])
-    st.subheader("Quick start")
-    q1, q2, q3 = st.columns(3)
-    with q1:
-        st.markdown("### 01 · Upload")
-        st.write("Choose an MP3, WAV or M4A recording.")
-    with q2:
-        st.markdown("### 02 · Transcribe")
-        st.write("Generate and review the original-language transcript.")
-    with q3:
-        st.markdown("### 03 · Convert")
-        st.write("Create natural Tanglish and download your document.")
+def report_dict(filename, result, report_id, created_at):
+    return {
+        "filename":filename,"report_id":report_id,"created_at":created_at,
+        "duration":result.get("duration",0),"language":result.get("language","unknown"),
+        "language_confidence":result.get("language_confidence"),"engine":result.get("engine",""),
+        "quality_notes":result.get("quality_notes",""),"segments":result.get("segments",[]),
+        "text":result.get("text","")
+    }
 
-elif page == "Upload Audio":
-    page_header("Upload Audio", "Supported formats: MP3, WAV and M4A.")
-    uploaded = st.file_uploader("Choose an audio file", type=["mp3", "wav", "m4a"])
-    if uploaded:
-        raw_audio = uploaded.getvalue()
-        size_mb = len(raw_audio) / (1024 * 1024)
-        try:
-            audio_duration = len(AudioSegment.from_file(BytesIO(raw_audio), format=uploaded.name.rsplit(".", 1)[-1].lower())) / 1000
-            duration_label = f"{int(audio_duration // 60)}m {int(audio_duration % 60)}s"
-        except Exception:
-            duration_label = "Unavailable (check FFmpeg)"
-        st.success(f"Selected: {uploaded.name}")
-        c1, c2, c3 = st.columns(3)
-        c1.metric("File size", f"{size_mb:.2f} MB")
-        c2.metric("Duration", duration_label)
-        c3.metric("Format", uploaded.name.rsplit(".", 1)[-1].upper())
-        st.audio(raw_audio, format=uploaded.type)
-        if st.button("Save audio to my workspace", use_container_width=True):
-            path = save_upload(username, uploaded.name, uploaded.getvalue())
-            st.session_state.audio_path = str(path)
-            st.session_state.current_filename = uploaded.name
-            st.success("Audio saved to your account. Open Audio Transcription to process it.")
+def save_report_files(report):
+    folder=user_folder(username)/"reports"
+    stem=safe_stem(report["filename"])+"_transcript"
+    txt=create_report_txt(report); pdf=create_report_pdf(report)
+    (folder/(stem+".txt")).write_text(txt,encoding="utf-8")
+    (folder/(stem+".pdf")).write_bytes(pdf)
+    return txt,pdf,stem
+
+if page=="Dashboard":
+    st.title("Welcome to Voice-to-Text Agent")
+    st.markdown('<div class="hero"><h2>One recording. One clear report.</h2><p>Automatic language detection, timestamped transcripts, review flags and separate PDF/TXT reports.</p></div>',unsafe_allow_html=True)
+    stats=get_user_stats(username)
+    a,b,c=st.columns(3); a.metric("Reports saved",stats["transcriptions"]); b.metric("Vocabulary terms",stats["vocabulary"]); c.metric("Audio files stored",stats["audio"])
+    st.subheader("PRD workflow")
+    st.write("1. Upload one or more recordings.  2. Transcribe each file independently.  3. Review flagged sections.  4. Download one PDF and TXT report per recording.")
+    st.info("Local Faster-Whisper is the default privacy-friendly engine. Cloud fallback is optional and sends audio to Groq for processing.")
+
+elif page=="Transcribe recordings":
+    st.title("Transcribe recordings")
+    st.caption("Accepted formats: MP3, WAV, M4A, MP4, OGG and FLAC. Long recordings are processed in ordered chunks.")
+    uploads=st.file_uploader("Select one or more audio files",type=["mp3","wav","m4a","mp4","ogg","flac"],accept_multiple_files=True)
+    if uploads:
+        st.write(f"Selected **{len(uploads)}** file(s). Each file is processed independently.")
+        if st.button("Start batch transcription",type="primary",use_container_width=True):
+            results=[]; errors=[]
+            overall=st.progress(0,text="Starting batch...")
+            for file_index,uploaded in enumerate(uploads, start=1):
+                st.markdown(f"**{file_index}/{len(uploads)} · {uploaded.name}**")
+                file_progress=st.progress(0,text="Preparing audio...")
+                status=st.empty()
+                saved_path=None
+                try:
+                    saved_path=save_upload(username,uploaded.name,uploaded.getvalue())
+                    def progress(done,total):
+                        pct=int(done/max(total,1)*100)
+                        file_progress.progress(pct,text=f"Audio chunks: {done}/{total}")
+                        status.caption(f"File {file_index}: chunk {done} of {total}")
+                    result=transcribe_audio(saved_path,progress_callback=progress,engine=engine)
+                    # Keep the most recently completed transcript available to the
+                    # Tanglish conversion page during this Streamlit session.
+                    st.session_state["latest_transcript"] = result.get("text", "")
+                    st.session_state["latest_transcript_filename"] = uploaded.name
+                    created=datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    rid=f"VTT-{datetime.now():%Y%m%d%H%M%S}-{file_index:02d}"
+                    report=report_dict(uploaded.name,result,rid,created)
+                    txt,pdf,stem=save_report_files(report)
+                    history_id=save_history(username,uploaded.name,result["text"],"",{
+                        "report_id":rid,"language":result["language"],"language_confidence":result.get("language_confidence"),"duration":result["duration"],
+                        "segments":result["segments"],"engine":result["engine"],
+                        "quality_notes":result["quality_notes"],"audio_path":str(saved_path)
+                    })
+                    results.append({"filename":uploaded.name,"report":report,"txt":txt,"pdf":pdf,"stem":stem,"history_id":history_id})
+                    st.success(f"Completed: {uploaded.name} · {report['language']} · {fmt_duration(report['duration'])}")
+                    review_count=sum(1 for x in result["segments"] if x.get("review_required"))
+                    st.caption(f"Detected language: {report['language']} | Review flags: {review_count} | Report ID: {rid}")
+                except Exception as exc:
+                    errors.append({"filename":uploaded.name,"error":str(exc)})
+                    st.error(f"Failed: {uploaded.name} — {exc}. The remaining files will continue.")
+                overall.progress(int(file_index/len(uploads)*100),text=f"Batch progress: {file_index}/{len(uploads)}")
+            st.session_state["batch_results"]=results
+            st.session_state["batch_errors"]=errors
+            st.subheader("Batch summary")
+            st.write(f"Successful: **{len(results)}** · Failed: **{len(errors)}**")
+            if errors:
+                st.download_button("Download batch error log", "\n".join(f"{x['filename']}: {x['error']}" for x in errors),file_name="batch_error_log.txt",mime="text/plain")
+    if st.session_state.get("batch_results"):
+        st.subheader("Reports from this batch")
+        for item in st.session_state.batch_results:
+            with st.expander(item["filename"]):
+                st.download_button("Download PDF",item["pdf"],file_name=item["stem"]+".pdf",mime="application/pdf",key=f"pdf_{item['history_id']}")
+                st.download_button("Download TXT",item["txt"],file_name=item["stem"]+".txt",mime="text/plain",key=f"txt_{item['history_id']}")
+                st.text_area("Transcript preview",item["report"]["text"],height=130,key=f"preview_{item['history_id']}")
+
+elif page=="History & reports":
+    st.title("History & reports")
+    query=st.text_input("Search file names, languages or transcript text")
+    rows=search_history(username,query) if query.strip() else get_history(username)
+    if not rows: st.info("No saved reports yet.")
+    for row in rows:
+        with st.expander(f"{row['created_at']} · {row['filename']} · {row['language'] or 'language unknown'}"):
+            segments=json.loads(row.get("segments_json") or "[]")
+            report={"filename":row["filename"],"report_id":row["report_id"],"created_at":row["created_at"],
+                    "duration":row["duration"],"language":row["language"],"language_confidence":row.get("language_confidence"),
+                    "engine":row["engine"],"quality_notes":row["quality_notes"],"segments":segments,"text":row["transcript"]}
+            stem=safe_stem(row["filename"])+"_transcript"
+            col1,col2=st.columns(2)
+            with col1: st.download_button("Download PDF",create_report_pdf(report),file_name=stem+".pdf",mime="application/pdf",key=f"hp_{row['id']}")
+            with col2: st.download_button("Download TXT",create_report_txt(report),file_name=stem+".txt",mime="text/plain",key=f"ht_{row['id']}")
+            st.caption(f"Report ID: {row['report_id']} | Duration: {fmt_duration(row['duration'])} | Engine: {row['engine']}")
+            st.text_area("Transcript",row["transcript"],height=150,key=f"trans_{row['id']}")
+            flagged=sum(1 for s in segments if s.get("review_required"))
+            st.caption(f"Segments flagged for manual review: {flagged}. Speaker labels are not generated by the current engines.")
+            if st.button("Delete this report and its stored audio",key=f"del_{row['id']}",type="secondary"):
+                delete_history_item(username,row["id"]); st.success("Report record and associated audio file deleted."); st.rerun()
+
+elif page=="Tanglish conversion":
+    st.title("Tanglish conversion")
+    latest_transcript = st.session_state.get("latest_transcript", "")
+    latest_filename = st.session_state.get("latest_transcript_filename", "")
+
+    if latest_transcript:
+        st.caption(f"Latest available transcript: {latest_filename}")
     else:
-        st.info("Your selected audio will appear here with playback and file details.")
+        st.info("No transcript is available yet. First transcribe a recording, or paste text below.")
 
-elif page == "Audio Transcription":
-    page_header("Audio Transcription", "Convert your recording into its original spoken language.")
-    uploaded = st.file_uploader("Upload MP3, WAV or M4A", type=["mp3", "wav", "m4a"], key="transcribe_upload")
-    if uploaded:
-        raw = uploaded.getvalue()
-        try:
-            audio_duration = len(AudioSegment.from_file(BytesIO(raw), format=uploaded.name.rsplit(".", 1)[-1].lower())) / 1000
-            duration_label = f"{int(audio_duration // 60)}m {int(audio_duration % 60)}s"
-        except Exception:
-            duration_label = "Unavailable (check FFmpeg)"
-        st.write(f"**File:** {uploaded.name} · **Size:** {len(raw)/(1024*1024):.2f} MB · **Duration:** {duration_label}")
-        st.audio(raw, format=uploaded.type)
-        if st.button("Start transcription", type="primary", use_container_width=True):
-            try:
-                audio_path = save_upload(username, uploaded.name, raw)
-                st.session_state.current_filename = uploaded.name
-                progress = st.progress(0, text="Preparing audio...")
-                status = st.empty()
-                def update_progress(done, total):
-                    pct = int(done / max(total, 1) * 100)
-                    progress.progress(pct, text=f"Transcribing audio chunk {done} of {total}...")
-                    status.info(f"Processed {done}/{total} audio chunks.")
-                with st.spinner("Contacting transcription service..."):
-                    text, duration = transcribe_audio(str(audio_path), progress_callback=update_progress)
-                st.session_state.current_transcript = text
-                st.session_state.current_tanglish = ""
-                st.session_state.audio_duration = duration
-                st.success("Transcription completed. Review the text below.")
-            except Exception as exc:
-                st.error(str(exc))
-    if st.session_state.current_transcript:
-        st.subheader("Original transcript")
-        edited_transcript = st.text_area("Review and edit the transcript", value=st.session_state.current_transcript, height=240, key="transcript_editor")
-        st.session_state.current_transcript = edited_transcript
-        if st.button("Save transcript", use_container_width=True):
-            hid = save_history(username, st.session_state.current_filename, edited_transcript, "")
-            st.session_state.current_history_id = hid
-            st.success("Transcript saved to your history.")
+    use_latest_col, clear_col = st.columns([1, 1])
+    with use_latest_col:
+        if st.button(
+            "Use Latest Transcript",
+            use_container_width=True,
+            disabled=not bool(latest_transcript.strip())
+        ):
+            st.session_state["tanglish_source"] = latest_transcript
+            st.rerun()
+    with clear_col:
+        if st.button("Clear text", use_container_width=True):
+            st.session_state["tanglish_source"] = ""
+            st.session_state.pop("converted_text", None)
+            st.rerun()
 
-elif page == "Tanglish Conversion":
-    page_header("Tanglish Conversion", "Convert the reviewed source transcript into natural Tanglish.")
-    source = st.text_area("Source transcript", value=st.session_state.current_transcript, height=220, placeholder="Paste or transcribe Tamil, English or mixed-language speech...")
-    if st.button("Convert to Tanglish", type="primary", use_container_width=True):
-        if not source.strip():
-            st.warning("Please provide a transcript first.")
+    source=st.text_area(
+        "Transcript to convert",
+        height=220,
+        key="tanglish_source",
+        placeholder="Paste a transcript here, or click 'Use Latest Transcript'."
+    )
+    if st.button("Convert to Tanglish",type="primary"):
+        if not source.strip(): st.warning("Enter a transcript first.")
         else:
             try:
-                terms = search_vocabulary(username, source, top_k=12)
-                vocab = get_vocabulary(username)
-                with st.spinner("Generating natural Tanglish..."):
-                    result = convert_to_tanglish(source, vocabulary=vocab, retrieved_terms=terms)
-                st.session_state.current_transcript = source
-                st.session_state.current_tanglish = result
-                hid = save_history(username, st.session_state.current_filename or "pasted-text", source, result)
-                st.session_state.current_history_id = hid
-                st.success("Tanglish conversion completed.")
-            except Exception as exc:
-                st.error(str(exc))
-    if st.session_state.current_tanglish:
-        st.subheader("Editable Tanglish output")
-        st.session_state.current_tanglish = st.text_area("Edit the Tanglish result", value=st.session_state.current_tanglish, height=260, key="tanglish_editor")
-        col1, col2 = st.columns(2)
-        with col1:
-            st.download_button("Download TXT", st.session_state.current_tanglish.encode("utf-8"), file_name="tanglish_transcript.txt", mime="text/plain", use_container_width=True)
-        with col2:
-            doc = create_docx(st.session_state.current_tanglish, "Tanglish Transcription", username)
-            st.download_button("Download Word DOCX", doc, file_name="tanglish_transcript.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True)
+                vocab=get_vocabulary(username)
+                with st.spinner("Converting..."):
+                    converted=convert_to_tanglish(source,vocabulary=vocab)
+                st.session_state["converted_text"]=converted
+            except Exception as exc: st.error(str(exc))
+    if st.session_state.get("converted_text"):
+        out=st.text_area("Editable Tanglish output",st.session_state.converted_text,height=220)
+        st.download_button("Download Tanglish TXT",out,file_name="tanglish_transcript.txt")
 
-elif page == "Custom Vocabulary":
-    page_header("Custom Vocabulary", "Save preferred spellings for names, places and frequently used terms.")
-    with st.form("vocab_form"):
-        term = st.text_input("Tamil / English term")
-        spelling = st.text_input("Preferred Tanglish spelling")
-        note = st.text_input("Optional note")
-        add = st.form_submit_button("Add vocabulary")
-    if add:
+elif page=="Custom vocabulary":
+    st.title("Custom vocabulary")
+    with st.form("vocab"):
+        term=st.text_input("Original term or name"); spelling=st.text_input("Preferred Tanglish spelling"); note=st.text_input("Note (optional)")
+        submit=st.form_submit_button("Save vocabulary")
+    if submit:
         if term.strip() and spelling.strip():
-            add_vocabulary(username, term.strip(), spelling.strip(), note.strip())
-            add_vocabulary_to_index(username, term.strip(), spelling.strip(), note.strip())
-            st.success("Vocabulary saved to your private account.")
-        else:
-            st.warning("Enter both the term and its preferred spelling.")
-    entries = get_vocabulary(username)
-    st.subheader("Your saved vocabulary")
-    if entries:
-        st.dataframe([{"Term": x["term"], "Preferred spelling": x["spelling"], "Note": x["note"]} for x in entries], use_container_width=True, hide_index=True)
-    else:
-        st.info("No custom vocabulary has been added yet.")
+            add_vocabulary(username,term.strip(),spelling.strip(),note.strip())
+            try:
+                from embeddings import add_vocabulary_to_index
+                add_vocabulary_to_index(username,term.strip(),spelling.strip(),note.strip())
+            except Exception as exc:
+                st.warning(f"Vocabulary saved. Semantic search index was not updated: {exc}")
+            st.success("Vocabulary saved.")
+        else: st.warning("Enter both the original term and preferred spelling.")
+    for item in get_vocabulary(username):
+        st.write(f"**{item['term']}** → {item['spelling']}  {item['note']}")
 
-elif page == "Transcription History":
-    page_header("Transcription History", "Only your account's saved transcriptions are shown here.")
-    query = st.text_input("Search your saved transcripts")
-    items = search_history(username, query) if query.strip() else get_history(username)
-    if not items:
-        st.info("No matching transcription history.")
-    for item in items:
-        with st.expander(f'{item["created_at"]} · {item["filename"]}'):
-            st.markdown("**Original transcript**")
-            st.write(item["transcript"] or "—")
-            st.markdown("**Tanglish**")
-            st.write(item["tanglish"] or "—")
-            if st.button("Load this transcription", key=f'load_{item["id"]}'):
-                st.session_state.current_transcript = item["transcript"]
-                st.session_state.current_tanglish = item["tanglish"]
-                st.session_state.current_filename = item["filename"]
-                st.session_state.current_history_id = item["id"]
-                st.success("Loaded. Open Tanglish Conversion or Download Documents.")
-
-elif page == "Download Documents":
-    page_header("Download Documents", "Create editable Word and plain-text copies.")
-    history = get_history(username)
-    if history:
-        choices = {f'{x["created_at"]} · {x["filename"]}': x for x in history}
-        selected_label = st.selectbox("Choose a saved transcription", list(choices.keys()))
-        chosen = choices[selected_label]
-        output = chosen["tanglish"] or chosen["transcript"]
-        doc_name = st.text_input("Document title", value="Tanglish Transcription")
-        st.text_area("Document preview", value=output, height=220, disabled=True)
-        col1, col2 = st.columns(2)
-        with col1:
-            st.download_button("Download TXT", output.encode("utf-8"), file_name="transcription.txt", mime="text/plain", use_container_width=True)
-        with col2:
-            doc = create_docx(output, doc_name, username, created_at=chosen["created_at"])
-            st.download_button("Download DOCX", doc, file_name="transcription.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True)
-    else:
-        st.info("Complete a transcription to see downloadable documents here.")
-
-elif page == "Settings":
-    page_header("Settings & Privacy", "Manage your account and application configuration.")
-    st.markdown("### Account")
-    st.write(f"**Username:** {username}")
-    st.markdown("### API configuration")
-    st.write("API keys are read from your local `.env` file and are never stored in your account database.")
-    st.markdown("### Privacy")
-    st.write("This starter application keeps user records separated by account ID in a local SQLite database and account-specific folders.")
-    st.warning("For public internet deployment with many users, add HTTPS, managed authentication, rate limiting, backups and a production database before storing sensitive recordings.")
+elif page=="Settings & privacy":
+    st.title("Settings & privacy")
+    st.write(f"Account: **{username}**")
+    st.markdown("### Audio processing")
+    st.write("Local engine: Faster-Whisper. Audio is processed on this computer after the model is downloaded.")
+    st.write("Cloud fallback: Groq. Selecting it uploads audio chunks to Groq's service; check its current privacy and retention terms before processing sensitive recordings.")
+    st.markdown("### Storage and deletion")
+    st.write("Audio and reports are stored under this application's local `data/` directory. Use History & reports to delete a report and its associated audio.")
+    st.warning("This is a local prototype, not a hardened public multi-user deployment. Do not use sensitive recordings on a public server without HTTPS, encryption at rest, access controls, backups and a tested retention policy.")
     st.markdown("### Model configuration")
-    st.write(f"OpenAI transcription model: `{os.getenv('OPENAI_TRANSCRIPTION_MODEL', 'gpt-transcribe')}`")
-    st.write(f"Groq text model: `{os.getenv('GROQ_MODEL', 'llama-3.3-70b-versatile')}`")
+    st.write(f"Faster-Whisper model: `{os.getenv('FASTER_WHISPER_MODEL','small')}`")
+    st.write(f"Groq transcription model: `{os.getenv('GROQ_TRANSCRIPTION_MODEL','whisper-large-v3')}`")
+    st.write("Speaker identification is not supplied by the current transcription engines and is therefore not shown as if it were detected.")
