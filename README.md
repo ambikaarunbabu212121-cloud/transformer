@@ -80,3 +80,17 @@ Account history and recordings are stored in `data/`. Use **History & reports �
 - `embeddings.py` — optional FAISS vocabulary search
 - `requirements.txt` — dependencies
 - `.env.example` — safe configuration template
+
+- ## 📸 Application Screenshots
+
+### 1. Dashboard
+![Voice-to-Text Agent Dashboard](screenshots/dashboard.png)
+
+### 2. Audio Transcription
+![Audio Transcription](screenshots/transcription.png)
+
+### 3. History and Reports
+![History and Reports](screenshots/history.png)
+
+### 4. Tanglish Conversion
+![Tanglish Conversion](screenshots/tanglish-conversion.png)
